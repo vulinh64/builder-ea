@@ -3,7 +3,8 @@ package lab.ea;
 import java.util.Objects;
 import lombok.Builder;
 
-/** The record measured by {@link BoxedBuilderVsConstructorBenchmark}. */
+/// The record measured by [BoxedBuilderVsConstructorBenchmark] and
+/// [MixedCacheBuilderVsConstructorBenchmark].
 @Builder
 public record BoxedA(Integer x, Integer y, Integer z) {
 

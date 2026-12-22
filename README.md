@@ -1,5 +1,15 @@
 # Does escape analysis remove the builder? (`A.builder()…build()` vs `new A(…)`)
 
+> **TL;DR:** In normal use, the builder pattern won't noticeably affect your app's performance:
+> once the code is hot, the JIT's escape analysis removes the builder object. So choose based on
+> readability. For classes or records with many fields, prefer a builder (Lombok's `@Builder` or a
+> simple hand-written one): each value is named, so the code is easier to read and it's harder to
+> swap two arguments of the same type. The trade-off is that the compiler won't tell you about a
+> field you forgot to set, so check required fields in the constructor.
+>
+> *Measured on JDK 25 with Lombok and three-field records; see
+> [Limits](#limits-when-the-builder-would-not-be-free) for when the builder isn't free.*
+
 ## Answer
 
 **Yes.** On JDK 25 (HotSpot C2), escape analysis removes the Lombok builder entirely.
@@ -44,7 +54,9 @@ them away.
 | `builderNoEscape` | `A.builder().x(x).y(y).z(z).build().sum()` | No |
 | `constructorEscape` | `return new A(x, y, z)` | Yes |
 | `builderEscape` | `return A.builder().x(x).y(y).z(z).build()` | Yes (the builder itself doesn't) |
-| `*_noEA` | same code, forked with `-XX:-DoEscapeAnalysis` | Control group (all but `constructorEscape`) |
+| `*WithNoEA` | same code, forked with `-XX:-DoEscapeAnalysis` | Control group (all but `constructorEscape`) |
+
+The raw JMH files linked below were recorded when these methods were still named `*_noEA`.
 
 ### Why bytes per operation, not time
 
@@ -62,9 +74,9 @@ Lombok builder is another 24. (JDK 25 has compact object headers off by default.
 | `builderNoEscape` | on | **≈ 0** | 0.630 ± 0.158 |
 | `constructorEscape` | on | 24 | 2.838 ± 0.348 |
 | `builderEscape` | on | **24** | 3.118 ± 1.310 |
-| `constructorNoEscape_noEA` | off | 24 | 3.328 ± 0.718 |
-| `builderNoEscape_noEA` | off | 48 | 6.592 ± 0.653 |
-| `builderEscape_noEA` | off | 48 | 9.224 ± 2.296 |
+| `constructorNoEscapeWithNoEA` | off | 24 | 3.328 ± 0.718 |
+| `builderNoEscapeWithNoEA` | off | 48 | 6.592 ± 0.653 |
+| `builderEscapeWithNoEA` | off | 48 | 9.224 ± 2.296 |
 
 Raw JMH output: [`results/2026-12-22-jdk25.json`](results/2026-12-22-jdk25.json).
 
@@ -120,9 +132,9 @@ Object sizes on JDK 25 (12-byte header, 4-byte compressed references): `Integer`
 | `builderNoEscape` | on | **≈ 0** | none | 1.698 ± 0.013 |
 | `constructorEscape` | on | 72 | record + 3 `Integer` | 7.284 ± 0.113 * |
 | `builderEscape` | on | **72** | record + 3 `Integer` | 7.093 ± 0.189 |
-| `constructorNoEscape_noEA` | off | 72 | record + 3 `Integer` | 7.402 ± 0.421 |
-| `builderNoEscape_noEA` | off | 96 | builder + record + 3 `Integer` | 9.595 ± 0.145 |
-| `builderEscape_noEA` | off | 96 | builder + record + 3 `Integer` | 9.995 ± 0.538 |
+| `constructorNoEscapeWithNoEA` | off | 72 | record + 3 `Integer` | 7.402 ± 0.421 |
+| `builderNoEscapeWithNoEA` | off | 96 | builder + record + 3 `Integer` | 9.595 ± 0.145 |
+| `builderEscapeWithNoEA` | off | 96 | builder + record + 3 `Integer` | 9.995 ± 0.538 |
 
 \* From a rerun of the two `*Escape` benchmarks. The first run gave 11.880 ± 6.937 ns, which is
 too noisy to use: one fork was much slower. The bytes per op were 72 in both runs; the rerun's
@@ -165,9 +177,9 @@ benchmark rerun with them.
 | `builderNoEscape` | ≈ 0 → ≈ 0 | 1.698 ± 0.013 → 1.702 ± 0.014 |
 | `constructorEscape` | 72 → 72 | 7.284 ± 0.113 → 7.291 ± 0.148 |
 | `builderEscape` | 72 → 72 | 7.093 ± 0.189 → 8.290 ± 2.859 |
-| `constructorNoEscape_noEA` | 72 → 72 | 7.402 ± 0.421 → 8.011 ± 1.353 |
-| `builderNoEscape_noEA` | 96 → 96 | 9.595 ± 0.145 → 10.187 ± 0.134 |
-| `builderEscape_noEA` | 96 → 96 | 9.995 ± 0.538 → 10.539 ± 0.258 |
+| `constructorNoEscapeWithNoEA` | 72 → 72 | 7.402 ± 0.421 → 8.011 ± 1.353 |
+| `builderNoEscapeWithNoEA` | 96 → 96 | 9.595 ± 0.145 → 10.187 ± 0.134 |
+| `builderEscapeWithNoEA` | 96 → 96 | 9.995 ± 0.538 → 10.539 ± 0.258 |
 
 Raw JMH output:
 [`results/2026-12-22-jdk25-boxed-nonnull.json`](results/2026-12-22-jdk25-boxed-nonnull.json).
@@ -178,17 +190,69 @@ Raw JMH output:
   created `Integer` can't be `null`, so C2 can remove the checks. The one wider result
   (`builderEscape`, ± 2.9 ns) is noise: its range includes the old value.
 - **With escape analysis off, the times are about 0.5 ns higher**, and for
-  `builderNoEscape_noEA` the ranges don't overlap. That may be the checks, or just the
+  `builderNoEscapeWithNoEA` the ranges don't overlap. That may be the checks, or just the
   difference between two separate runs on a laptop CPU. Either way it's a fraction of a
   nanosecond, and only with escape analysis switched off.
 
-### Not tested
+## Third run: inputs inside and outside the `Integer` cache
 
-The inputs here are always outside the cache, so after warm-up C2 sees only the `new Integer`
-path of `Integer.valueOf`. With inputs that are sometimes inside and sometimes outside the range,
-both paths are used, and a box can be either a cached object or a new one. That kind of merge is
-a known weak spot of C2's escape analysis and may keep the allocations. It would be worth a
-separate run.
+In the second run every input is outside the cache. With inputs on both sides of the range, a box
+can be either a cached object or a new one, and C2 has to handle one variable that may point to
+either. That kind of merge is a known weak spot of escape analysis.
+
+[`MixedCacheBuilderVsConstructorBenchmark`](src/main/java/lab/ea/MixedCacheBuilderVsConstructorBenchmark.java)
+runs the same code (with `BoxedA`, including its null checks) on inputs read from arrays: all
+inside the cache, all outside, or exactly half of each in random order. Mixed inputs need 1.5 new
+`Integer`s per call on average, which is 24 B if none are removed.
+
+### Results on JDK 25
+
+Each cell is bytes / op, then time / op in ns.
+
+| Benchmark | Escape analysis | Inside | Outside | Mixed |
+|---|---|---:|---:|---:|
+| `constructorNoEscape` | on | ≈ 0, 2.874 ± 0.012 | ≈ 0, 1.939 ± 0.012 | **≈ 0**, 3.186 ± 0.195 |
+| `builderNoEscape` | on | ≈ 0, 2.867 ± 0.031 | ≈ 0, 1.946 ± 0.010 | **≈ 0**, 2.964 ± 0.234 |
+| `constructorEscape` | on | 24, 4.976 ± 0.043 | 72, 7.300 ± 0.171 | 48, 6.975 ± 0.224 |
+| `builderEscape` | on | 24, 3.658 ± 0.110 | 72, 7.223 ± 0.155 | **48**, 6.448 ± 0.329 |
+| `constructorNoEscapeWithNoEA` | off | 24, 5.262 ± 0.043 | 72, 7.423 ± 0.249 | 48, 8.254 ± 2.034 |
+| `builderNoEscapeWithNoEA` | off | 48, 7.410 ± 3.267 | 96, 10.628 ± 1.152 | 72, 10.318 ± 0.327 |
+| `builderEscapeWithNoEA` | off | 48, 7.938 ± 0.424 | 96, 10.679 ± 0.715 | 72, 12.007 ± 0.439 |
+
+Raw JMH output:
+[`results/2026-12-22-jdk25-mixed-cache.json`](results/2026-12-22-jdk25-mixed-cache.json).
+
+- **Mixed inputs don't bring the allocations back.** When nothing escapes, builder and constructor
+  both still allocate 0 B.
+- **The builder is still removed when the record escapes.** Both forms allocate the same: the
+  record plus the `Integer`s that aren't cached.
+- **The builder isn't slower here.** With escape analysis on, it is as fast as the constructor or
+  faster. The 0.3 ns gap from the second run doesn't show up with these inputs.
+
+### Why it works
+
+JDK 25's C2 has an optimization for such merges, `ReduceAllocationMerges`
+([JDK-8287061](https://mail.openjdk.org/pipermail/hotspot-dev/2023-July/076937.html)). Switching C2
+optimizations off one by one shows its effect. Bytes per op when nothing escapes; constructor and
+builder give the same numbers in every row:
+
+| JDK 25 flags | Outside | Mixed |
+|---|---:|---:|
+| default | ≈ 0 | **≈ 0** |
+| `-XX:-EliminateAutoBox` | ≈ 0 | ≈ 0 |
+| `-XX:-AggressiveUnboxing` | ≈ 0 | ≈ 0 |
+| `-XX:-ReduceAllocationMerges` | 32 | 16 |
+| `-XX:-ReduceAllocationMerges -XX:-EliminateAutoBox` | 48 | 24 |
+
+Raw JMH output (1 fork instead of 2):
+[`results/2026-12-22-jdk25-mixed-cache-flags.json`](results/2026-12-22-jdk25-mixed-cache-flags.json).
+
+The builder and the record are removed in every row. What stays without the optimization are
+`Integer`s, and the constructor keeps the same ones, so this is a cost of boxing, not of the builder.
+
+> For reference: JDK 21 doesn't have this optimization, and Temurin 21.0.13.1 allocates the same
+> 32 and 16 B as JDK 25 with it switched off
+> ([raw output](results/2026-12-22-jdk21-mixed-cache.json)).
 
 ## Environment
 
@@ -196,12 +260,12 @@ separate run.
 |---|---|
 | Date | 22 Dec 2026 |
 | JVM | OpenJDK 25.0.5.1 (Eclipse Temurin 25.0.5.1+2), 64-bit Server VM, default GC |
-| JVM flags | `-Xms1g -Xmx1g` (plus `-XX:-DoEscapeAnalysis` for `*_noEA`) |
+| JVM flags | `-Xms1g -Xmx1g` (plus `-XX:-DoEscapeAnalysis` for `*WithNoEA`) |
 | Object headers | Standard (12 bytes); compact headers are off by default in JDK 25 |
 | CPU | Intel Core 5 120U, 12 logical CPUs |
 | Memory | 31 GB |
 | OS | Linux 7.0.0-44-generic |
-| JMH | 1.37, mode `AverageTime`, 5 × 1 s warm-up, 5 × 1 s measurement, 2 forks |
+| JMH | 1.37, mode `AverageTime`, 5 × 1 s warm-up, 5 × 1 s measurement, 2 forks (1 for the flag runs) |
 | Lombok | 1.18.48 |
 
 This is a laptop CPU with frequency scaling, which explains the wider error bars on some rows.
@@ -216,12 +280,20 @@ mvn package
 java -jar target/benchmarks.jar -prof gc
 ```
 
-The jar now holds both benchmark classes, so a full run takes about 5 minutes. To run one,
-pass a regex: `'BuilderVsConstructorBenchmark'` matches both classes, so use
-`'^lab.ea.BuilderVsConstructorBenchmark'` for the `int` run and `'Boxed'` for the `Integer` run,
+The jar now holds three benchmark classes, so a full run takes about 12 minutes. To run one,
+pass a regex: `'BuilderVsConstructorBenchmark'` matches all three classes, so use
+`'^lab.ea.BuilderVsConstructorBenchmark'` for the `int` run, `'Boxed'` for the `Integer` run and
+`'MixedCache'` for the mixed-cache run,
 for example `java -jar target/benchmarks.jar 'Boxed' -prof gc`. Add `-rf json -rff results.json` to save
 the results as JSON.
 
-> Note: both benchmarks call a multi-component record's constructor (`new A(…)`, `new BoxedA(…)`) on purpose. It breaks
+To switch off a C2 optimization, as in the third run (the first flag unlocks the diagnostic ones):
+
+```sh
+java -jar target/benchmarks.jar 'MixedCache.*NoEscape$' -p inputs=OUTSIDE,MIXED -f 1 -prof gc \
+  -jvmArgsAppend "-Xms1g -Xmx1g -XX:+UnlockDiagnosticVMOptions -XX:-ReduceAllocationMerges"
+```
+
+> Note: the benchmarks call a multi-component record's constructor (`new A(…)`, `new BoxedA(…)`) on purpose. It breaks
 > the project's "build records through the builder" style rule because it is the thing being
 > compared.

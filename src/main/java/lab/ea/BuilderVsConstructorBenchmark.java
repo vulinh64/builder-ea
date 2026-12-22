@@ -11,24 +11,20 @@ import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
-/**
- * Does C2 escape analysis remove the allocations of {@code A.builder().x().y().z().build()} the
- * same way it removes {@code new A(x, y, z)}?
- *
- * <p>Read the answer from {@code -prof gc}, column {@code gc.alloc.rate.norm} (bytes per op):
- *
- * <ul>
- *   <li>{@code *NoEscape}: object(s) never leave the method. 0 B/op means scalar replacement worked
- *       (builder: both the builder and the record were eliminated).
- *   <li>{@code *Escape}: the record is returned, so it must exist; the builder still need not.
- *       Expect one record (~24 B) for both if the builder is eliminated, ~48 B if not.
- *   <li>{@code *_noEA}: same code with {@code -XX:-DoEscapeAnalysis}, the control group showing
- *       what is allocated when EA is off.
- * </ul>
- *
- * <p>{@code new A(x, y, z)} with a three-component record breaks the "builder only" style rule on
- * purpose: it is the thing being compared.
- */
+/// Does C2 escape analysis remove the allocations of `A.builder().x().y().z().build()` the same way
+/// it removes `new A(x, y, z)`?
+///
+/// Read the answer from `-prof gc`, column `gc.alloc.rate.norm` (bytes per op):
+///
+/// - `*NoEscape`: object(s) never leave the method. 0 B/op means scalar replacement worked
+///   (builder: both the builder and the record were eliminated).
+/// - `*Escape`: the record is returned, so it must exist; the builder still need not. Expect one
+///   record (~24 B) for both if the builder is eliminated, ~48 B if not.
+/// - `*WithNoEA`: same code with `-XX:-DoEscapeAnalysis`, the control group showing what is
+///   allocated when EA is off.
+///
+/// `new A(x, y, z)` with a three-component record breaks the "builder only" style rule on purpose:
+/// it is the thing being compared.
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 @Warmup(iterations = 5, time = 1)

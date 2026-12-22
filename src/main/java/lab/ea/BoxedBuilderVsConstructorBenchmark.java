@@ -11,17 +11,15 @@ import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
-/**
- * {@link BuilderVsConstructorBenchmark} with {@code Integer} components instead of {@code int}.
- *
- * <p>The inputs are {@code int} fields outside the {@code Integer} cache range (-128..127), so
- * every call autoboxes three values through {@code Integer.valueOf}, and each one is a real {@code
- * new Integer} unless escape analysis removes it. Per op that is up to five objects: three {@code
- * Integer}s, the builder and the record.
- *
- * <p>Expected sizes on JDK 25 (12-byte headers, compressed references): {@code Integer} 16 B,
- * record 24 B, builder 24 B.
- */
+/// [BuilderVsConstructorBenchmark] with `Integer` components instead of `int`.
+///
+/// The inputs are `int` fields outside the `Integer` cache range (-128..127), so every call
+/// autoboxes three values through `Integer.valueOf`, and each one is a real `new Integer` unless
+/// escape analysis removes it. Per op that is up to five objects: three `Integer`s, the builder and
+/// the record.
+///
+/// Expected sizes on JDK 25 (12-byte headers, compressed references): `Integer` 16 B, record 24 B,
+/// builder 24 B.
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 @Warmup(iterations = 5, time = 1)
