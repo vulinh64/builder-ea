@@ -1,0 +1,16 @@
+# Maven
+target/
+dependency-reduced-pom.xml
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# JVM crash logs and profiler output
+hs_err_pid*.log
+replay_pid*.log
+*.hprof
+*.jfr
+
+# OS
+.DS_Store
